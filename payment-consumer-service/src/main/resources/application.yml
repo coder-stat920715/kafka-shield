@@ -1,0 +1,89 @@
+server:
+  port: 8082
+  shutdown: graceful
+
+spring:
+  application:
+    name: payment-consumer-service
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${CONSUMER_DB_URL:jdbc:postgresql://localhost:5432/consumer_db}
+    username: ${CONSUMER_DB_USER:consumer_app}
+    password: ${CONSUMER_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${CONSUMER_DB_POOL_SIZE:10}
+      connection-timeout: 5000
+  flyway:
+    enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          public-key-location: file:${JWT_PUBLIC_KEY_PATH}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
+    consumer:
+      group-id: ${CONSUMER_GROUP_ID:payment-consumer-group}
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      isolation-level: read_committed
+      max-poll-records: ${CONSUMER_MAX_POLL_RECORDS:100}
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      properties:
+        max.poll.interval.ms: 120000
+        session.timeout.ms: 30000
+        heartbeat.interval.ms: 10000
+        partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        delivery.timeout.ms: 30000
+        request.timeout.ms: 10000
+
+kafkashield:
+  consumer:
+    mode: record                      # record | batch
+    main-topic: payment-events
+    retry-topics: payment-events-retry-1s,payment-events-retry-5s,payment-events-retry-30s   # comma separated (also used in @KafkaListener)
+    retry-delays-ms: 1000,5000,30000
+    dlt-topic: payment-events-dlt
+    audit-topic: payment-audit-events
+    concurrency: ${CONSUMER_CONCURRENCY:3}
+    retry-concurrency: 1
+    publish-timeout-ms: 10000
+    infra-backoff-ms: 5000
+    initial-balance: 1000000000       # demo bootstrap balance for unseen accounts
+    audit-batch-size: 200
+    audit-poll-interval-ms: 200
+    audit-relay-enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  metrics:
+    distribution:
+      percentiles-histogram:
+        kafkashield.consumer.e2e.latency: true
+        kafkashield.consumer.processing.latency: true
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING:1.0}
+  otlp:
+    tracing:
+      endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+
+logging:
+  structured:
+    format:
+      console: ecs

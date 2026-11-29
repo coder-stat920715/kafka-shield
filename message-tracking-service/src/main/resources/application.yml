@@ -1,0 +1,59 @@
+server:
+  port: 8084
+  shutdown: graceful
+
+spring:
+  application:
+    name: message-tracking-service
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${TRACKING_DB_URL:jdbc:postgresql://localhost:5432/tracking_db}
+    username: ${TRACKING_DB_USER:tracking_app}
+    password: ${TRACKING_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 5000
+  flyway:
+    enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          public-key-location: file:${JWT_PUBLIC_KEY_PATH}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    listener:
+      observation-enabled: true
+    consumer:
+      group-id: ${TRACKING_GROUP_ID:message-tracking-group}
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      max-poll-records: 500
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+
+kafkashield:
+  tracking:
+    audit-topic: payment-audit-events
+    dlt-topic: payment-events-dlt
+    infra-backoff-ms: 5000
+    concurrency: 3
+    monitored-groups: payment-consumer-group,retry-recovery-group,message-tracking-group
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING:1.0}
+  otlp:
+    tracing:
+      endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+
+logging:
+  structured:
+    format:
+      console: ecs

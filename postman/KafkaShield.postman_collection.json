@@ -1,0 +1,4585 @@
+{
+  "info": {
+    "_postman_id": "6576a9ee-9af0-42c6-91e9-470aeacbc892",
+    "name": "KafkaShield API Tests",
+    "description": "End-to-end API tests for KafkaShield. Import KafkaShield.local.postman_environment.json, select it, set the three JWTs, then run the collection with the Collection Runner (delay 500 ms). Full instructions: postman/TESTING-GUIDE.md.\n\nSections 1-3 and 5-7 are self-contained; section 4 needs the consumer's demo starting balance (1,000,000,000); section 4b needs one manual SQL step.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.collectionVariables.get(\"runId\")) {",
+          "  pm.collectionVariables.set(\"runId\", String(Date.now()));",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "runId",
+      "value": ""
+    },
+    {
+      "key": "clientId",
+      "value": "postman-client"
+    },
+    {
+      "key": "idemKey",
+      "value": ""
+    },
+    {
+      "key": "correlationId",
+      "value": ""
+    },
+    {
+      "key": "payerAccount",
+      "value": ""
+    },
+    {
+      "key": "payeeAccount",
+      "value": ""
+    },
+    {
+      "key": "paymentId",
+      "value": ""
+    },
+    {
+      "key": "eventId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Preflight",
+      "description": "Run first. Confirms every service is up and that the three JWTs were configured. If any request here fails, fix it before running the rest (see TESTING-GUIDE.md section 3).",
+      "item": [
+        {
+          "name": "0.1 Tokens are configured",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{producerUrl}}/actuator/health",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health"
+              ]
+            },
+            "description": "Producer health plus a local check that adminToken, operatorToken and viewerToken are set in the environment (generate them with `python3 scripts/dev-token.py ROLE`).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"producer is UP\", function () { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql(\"UP\"); });",
+                  "[\"adminToken\", \"operatorToken\", \"viewerToken\"].forEach(function (t) {",
+                  "  pm.test(t + \" is set\", function () { pm.expect(pm.environment.get(t) || pm.collectionVariables.get(t), t + \" is empty\").to.be.a(\"string\").and.not.empty; });",
+                  "});",
+                  "pm.test(\"tokens look like JWTs\", function () {",
+                  "  [\"adminToken\", \"operatorToken\", \"viewerToken\"].forEach(function (t) {",
+                  "    pm.expect((pm.environment.get(t) || pm.collectionVariables.get(t) || \"\").split(\".\").length).to.eql(3);",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0.2 consumer health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{consumerUrl}}/actuator/health",
+              "host": [
+                "{{consumerUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health"
+              ]
+            },
+            "description": "Liveness of consumer. Health endpoints are intentionally unauthenticated.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"UP\", function () { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql(\"UP\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0.3 recovery health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{recoveryUrl}}/actuator/health",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health"
+              ]
+            },
+            "description": "Liveness of recovery. Health endpoints are intentionally unauthenticated.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"UP\", function () { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql(\"UP\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0.4 tracking health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/actuator/health",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health"
+              ]
+            },
+            "description": "Liveness of tracking. Health endpoints are intentionally unauthenticated.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"UP\", function () { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql(\"UP\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0.5 notification health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{notificationUrl}}/actuator/health",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health"
+              ]
+            },
+            "description": "Liveness of notification. Health endpoints are intentionally unauthenticated.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"UP\", function () { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql(\"UP\"); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Producer: payments and API idempotency",
+      "description": "Covers POST /api/v1/payments, Idempotency-Key semantics, validation, the transactional outbox relay (ACCEPTED -> PUBLISHED) and producer metrics. Producer endpoints need no JWT yet (limitation listed in the README).",
+      "item": [
+        {
+          "name": "1.1 Submit payment (happy path)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Id",
+                "value": "{{clientId}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "{{correlationId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments"
+              ]
+            },
+            "description": "**Purpose:** accept a payment. The payment row, the outbox row and the idempotency key are written in ONE database transaction.\n\n**Expect:** 202, status ACCEPTED, the X-Correlation-Id you sent is echoed back.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerAccountId\": \"{{payerAccount}}\",\n  \"payeeAccountId\": \"{{payeeAccount}}\",\n  \"amount\": 25.50,\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const run = pm.collectionVariables.get(\"runId\");",
+                  "pm.collectionVariables.set(\"idemKey\", \"pm-\" + run + \"-happy\");",
+                  "pm.collectionVariables.set(\"correlationId\", \"pm-corr-\" + run);",
+                  "pm.collectionVariables.set(\"payerAccount\", \"ACC-\" + run + \"-A\");",
+                  "pm.collectionVariables.set(\"payeeAccount\", \"ACC-\" + run + \"-B\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202 Accepted\", function () { pm.response.to.have.status(202); });",
+                  "const j = pm.response.json();",
+                  "pm.test(\"status is ACCEPTED and ids are present\", function () {",
+                  "  pm.expect(j.status).to.eql(\"ACCEPTED\");",
+                  "  pm.expect(j.paymentId).to.match(/^[0-9a-f-]{36}$/);",
+                  "  pm.expect(j.amount).to.eql(25.5);",
+                  "});",
+                  "pm.test(\"correlation id is echoed\", function () { pm.expect(pm.response.headers.get(\"X-Correlation-Id\")).to.eql(pm.collectionVariables.get(\"correlationId\")); });",
+                  "pm.collectionVariables.set(\"paymentId\", j.paymentId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.2 Replay same Idempotency-Key (same body)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Id",
+                "value": "{{clientId}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "{{correlationId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments"
+              ]
+            },
+            "description": "**Purpose:** API-level idempotency (Kafka producer idempotence does NOT cover duplicate client requests).\n\n**Expect:** 200 (not 202), header `Idempotent-Replayed: true`, the SAME paymentId, and no second payment/outbox row.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerAccountId\": \"{{payerAccount}}\",\n  \"payeeAccountId\": \"{{payeeAccount}}\",\n  \"amount\": 25.50,\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK (replay)\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"replay header present\", function () { pm.expect(pm.response.headers.get(\"Idempotent-Replayed\")).to.eql(\"true\"); });",
+                  "pm.test(\"same paymentId as 1.1\", function () { pm.expect(pm.response.json().paymentId).to.eql(pm.collectionVariables.get(\"paymentId\")); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.3 Same key, different body -> conflict",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Id",
+                "value": "{{clientId}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "{{correlationId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments"
+              ]
+            },
+            "description": "**Purpose:** reusing a key with a different request must never silently return the old result.\n\n**Expect:** 409 IDEMPOTENCY_KEY_REUSED.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerAccountId\": \"{{payerAccount}}\",\n  \"payeeAccountId\": \"{{payeeAccount}}\",\n  \"amount\": 99.99,\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"409 Conflict\", function () { pm.response.to.have.status(409); });",
+                  "pm.test(\"code is IDEMPOTENCY_KEY_REUSED\", function () { pm.expect(pm.response.json().code).to.eql(\"IDEMPOTENCY_KEY_REUSED\"); });",
+                  "pm.test(\"error body uses the common ErrorResponse shape\", function () {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j).to.have.property(\"code\");",
+                  "  pm.expect(j).to.have.property(\"status\");",
+                  "  pm.expect(j).to.have.property(\"timestamp\");",
+                  "  pm.expect(j).to.have.property(\"path\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.4 Validation errors (400 with field violations)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Id",
+                "value": "{{clientId}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "{{correlationId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments"
+              ]
+            },
+            "description": "**Purpose:** bean validation. The body breaks three rules: negative amount, lower-case currency, payer equals payee.\n\n**Expect:** 400 VALIDATION_FAILED and a non-empty `violations` array naming the fields.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"payerAccountId\":\"SAME\",\"payeeAccountId\":\"SAME\",\"amount\":-5,\"currency\":\"usd\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"idemKey\", \"pm-\" + pm.collectionVariables.get(\"runId\") + \"-invalid\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", function () { pm.response.to.have.status(400); });",
+                  "const j = pm.response.json();",
+                  "pm.test(\"code is VALIDATION_FAILED\", function () { pm.expect(j.code).to.eql(\"VALIDATION_FAILED\"); });",
+                  "pm.test(\"violations name the offending fields\", function () {",
+                  "  const fields = j.violations.map(function (v) { return v.field; });",
+                  "  pm.expect(fields).to.include.members([\"amount\", \"currency\"]);",
+                  "  pm.expect(j.violations.length).to.be.at.least(3);",
+                  "});",
+                  "pm.test(\"error body uses the common ErrorResponse shape\", function () {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j).to.have.property(\"code\");",
+                  "  pm.expect(j).to.have.property(\"status\");",
+                  "  pm.expect(j).to.have.property(\"timestamp\");",
+                  "  pm.expect(j).to.have.property(\"path\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.5 Missing Idempotency-Key header",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Id",
+                "value": "{{clientId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments"
+              ]
+            },
+            "description": "**Purpose:** the header is mandatory. **Expect:** 400 BAD_REQUEST.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerAccountId\": \"{{payerAccount}}\",\n  \"payeeAccountId\": \"{{payeeAccount}}\",\n  \"amount\": 25.50,\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"code is BAD_REQUEST\", function () { pm.expect(pm.response.json().code).to.eql(\"BAD_REQUEST\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.6 Malformed JSON body",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Id",
+                "value": "{{clientId}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "{{correlationId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments"
+              ]
+            },
+            "description": "**Purpose:** malformed input is rejected without echoing parser internals. **Expect:** 400 BAD_REQUEST, message `Malformed request body`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"payerAccountId\": ",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"generic message, no parser internals\", function () { pm.expect(pm.response.json().message).to.eql(\"Malformed request body\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.7 GET payment (poll until PUBLISHED)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/{{paymentId}}",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "{{paymentId}}"
+              ]
+            },
+            "description": "**Purpose:** the outbox relay publishes the event to Kafka and flips the payment from ACCEPTED to PUBLISHED. In the Collection Runner this request re-sends itself (up to 20 times, 1 s apart) until PUBLISHED.\n\n**Expect:** 200, status PUBLISHED.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = \"poll_payment\";",
+                  "let n = parseInt(pm.collectionVariables.get(key) || \"0\", 10);",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { json = null; }",
+                  "const ready = pm.response.code === 200 && json !== null && (json.status === \"PUBLISHED\");",
+                  "if (!ready && n < 20) {",
+                  "  pm.collectionVariables.set(key, String(n + 1));",
+                  "  setTimeout(function () {}, 1000);",
+                  "  postman.setNextRequest(\"1.7 GET payment (poll until PUBLISHED)\");",
+                  "} else {",
+                  "  pm.collectionVariables.set(key, \"0\");",
+                  "  pm.test(\"payment published (ready within 20 polls)\", function () { pm.expect(ready, \"not ready after \" + n + \" polls; see the testing guide troubleshooting section\").to.be.true; });",
+                  "  if (ready) {",
+                  "",
+                  "    pm.test(\"payment is PUBLISHED\", function () { pm.expect(json.status).to.eql(\"PUBLISHED\"); });",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.8 GET unknown payment",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/00000000-0000-0000-0000-000000000000",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "00000000-0000-0000-0000-000000000000"
+              ]
+            },
+            "description": "**Expect:** 404 NOT_FOUND.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 Not Found\", function () { pm.response.to.have.status(404); });",
+                  "pm.test(\"code is NOT_FOUND\", function () { pm.expect(pm.response.json().code).to.eql(\"NOT_FOUND\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.9 GET payment events (outbox status)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/{{paymentId}}/events",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "{{paymentId}}",
+                "events"
+              ]
+            },
+            "description": "**Purpose:** shows the outbox rows for the payment: topic, partition key, attempts, last error. Saves the **eventId** used by every tracking request.\n\n**Expect:** exactly one event, PUBLISHED, key equals the payer account (ACCOUNT key strategy).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "pm.test(\"one PUBLISHED event on payment-events keyed by payer\", function () {",
+                  "  pm.expect(j).to.have.lengthOf(1);",
+                  "  pm.expect(j[0].status).to.eql(\"PUBLISHED\");",
+                  "  pm.expect(j[0].topic).to.eql(\"payment-events\");",
+                  "  pm.expect(j[0].partitionKey).to.eql(pm.collectionVariables.get(\"payerAccount\"));",
+                  "  pm.expect(j[0].attempts).to.be.at.least(1);",
+                  "});",
+                  "pm.collectionVariables.set(\"eventId\", j[0].eventId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.10 Producer metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/producer/metrics",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "producer",
+                "metrics"
+              ]
+            },
+            "description": "**Expect:** published counter >= 1 and a finite pending count (counters are since process start).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "pm.test(\"published >= 1 and pending is a number\", function () {",
+                  "  pm.expect(j.publishedSinceStart).to.be.at.least(1);",
+                  "  pm.expect(j.pendingOutboxEvents).to.be.a(\"number\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Tracking: end-to-end lifecycle (VIEWER token)",
+      "description": "Proves the consumer processed the payment and that the asynchronous audit pipeline (consumer audit outbox -> payment-audit-events -> tracking service) populated the read model. Tracking is eventually consistent, so the first request polls.",
+      "item": [
+        {
+          "name": "2.1 No token -> 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/statistics",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "statistics"
+              ]
+            },
+            "description": "Security check: every API except actuator health/prometheus requires a JWT.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"401\", function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.2 GET message (poll until SUCCESS)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/{{eventId}}",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{eventId}}"
+              ]
+            },
+            "description": "**Purpose:** follow the event by its eventId. Re-sends itself (up to 30 times) while the tracking row does not exist yet (404) or is not SUCCESS.\n\n**Expect:** 200, processingStatus SUCCESS, topic payment-events, consumerGroup payment-consumer-group, timings populated, retryCount 0.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = \"poll_msg\";",
+                  "let n = parseInt(pm.collectionVariables.get(key) || \"0\", 10);",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { json = null; }",
+                  "const ready = pm.response.code === 200 && json !== null && (json.processingStatus === \"SUCCESS\");",
+                  "if (!ready && n < 30) {",
+                  "  pm.collectionVariables.set(key, String(n + 1));",
+                  "  setTimeout(function () {}, 1000);",
+                  "  postman.setNextRequest(\"2.2 GET message (poll until SUCCESS)\");",
+                  "} else {",
+                  "  pm.collectionVariables.set(key, \"0\");",
+                  "  pm.test(\"event reached SUCCESS (ready within 30 polls)\", function () { pm.expect(ready, \"not ready after \" + n + \" polls; see the testing guide troubleshooting section\").to.be.true; });",
+                  "  if (ready) {",
+                  "",
+                  "    pm.test(\"lifecycle fields populated\", function () {",
+                  "      pm.expect(json.eventId).to.eql(pm.collectionVariables.get(\"eventId\"));",
+                  "      pm.expect(json.paymentId).to.eql(pm.collectionVariables.get(\"paymentId\"));",
+                  "      pm.expect(json.topic).to.eql(\"payment-events\");",
+                  "      pm.expect(json.consumerGroup).to.eql(\"payment-consumer-group\");",
+                  "      pm.expect(json.retryCount).to.eql(0);",
+                  "      pm.expect(json.processingStartTimestamp).to.be.a(\"string\");",
+                  "      pm.expect(json.processingEndTimestamp).to.be.a(\"string\");",
+                  "      pm.expect(json.correlationId).to.eql(pm.collectionVariables.get(\"correlationId\"));",
+                  "    });",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.3 GET message history",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/{{eventId}}/history",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{eventId}}",
+                "history"
+              ]
+            },
+            "description": "**Expect:** at least one PROCESSING entry with status SUCCESS. History is append-only, so earlier errors are never overwritten.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "pm.test(\"history contains the SUCCESS transition\", function () {",
+                  "  pm.expect(j.some(function (h) { return h.kind === \"PROCESSING\" && h.status === \"SUCCESS\"; })).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.4 Search by paymentId (paginated)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/search?paymentId={{paymentId}}&page=0&size=10&sort=lastUpdated,desc",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "paymentId",
+                  "value": "{{paymentId}}"
+                },
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "10"
+                },
+                {
+                  "key": "sort",
+                  "value": "lastUpdated,desc"
+                }
+              ]
+            },
+            "description": "**Expect:** a page object (content, page, size, totalElements, totalPages) with this payment's event.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+                  "const j = pm.response.json();",
+                  "pm.test(\"page envelope and match\", function () {",
+                  "  pm.expect(j).to.include.keys(\"content\", \"page\", \"size\", \"totalElements\", \"totalPages\");",
+                  "  pm.expect(j.totalElements).to.be.at.least(1);",
+                  "  pm.expect(j.content.map(function (m) { return m.eventId; })).to.include(pm.collectionVariables.get(\"eventId\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.5 Search by correlationId",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/search?correlationId={{correlationId}}",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "correlationId",
+                  "value": "{{correlationId}}"
+                }
+              ]
+            },
+            "description": "**Purpose:** the correlation id sent as X-Correlation-Id in 1.1 travelled producer -> Kafka header -> consumer -> audit event. **Expect:** the event is found.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK and found\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().totalElements).to.be.at.least(1);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.6 List by status SUCCESS (page size 1)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/status/SUCCESS?page=0&size=1&sort=lastUpdated,desc",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "status",
+                "SUCCESS"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "1"
+                },
+                {
+                  "key": "sort",
+                  "value": "lastUpdated,desc"
+                }
+              ]
+            },
+            "description": "**Purpose:** pagination limits. **Expect:** exactly one row returned while totalElements may be larger.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK, one row, all SUCCESS\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.content).to.have.lengthOf(1);",
+                  "  pm.expect(j.content[0].processingStatus).to.eql(\"SUCCESS\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.7 Failed messages",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/failed?page=0&size=20",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "failed"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "**Expect:** 200 and a page envelope (may be empty before section 4).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 + page\", function () { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.include.keys(\"content\", \"totalElements\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.8 DLT messages",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/dlt?page=0&size=20",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "dlt"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "**Expect:** 200 and a page envelope.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 + page\", function () { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.include.keys(\"content\", \"totalElements\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.9 Consumer lag (tracking view)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/lag",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "lag"
+              ]
+            },
+            "description": "**Purpose:** committed offset vs log end offset vs lag per partition for the monitored groups. **Expect:** array; every item has committedOffset <= logEndOffset and lag = difference.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"lag arithmetic is consistent\", function () {",
+                  "  pm.response.json().forEach(function (p) {",
+                  "    pm.expect(p.lag).to.eql(Math.max(0, p.logEndOffset - p.committedOffset));",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.10 Statistics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/statistics",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "statistics"
+              ]
+            },
+            "description": "**Expect:** counts by status, total, failedLast24h, avgProcessingMillis.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK and keys\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()).to.include.keys(\"countByStatus\", \"total\", \"failedLast24h\", \"avgProcessingMillis\", \"oldestUnresolvedAgeSeconds\");",
+                  "});",
+                  "pm.collectionVariables.set(\"statsTotalBefore\", String(pm.response.json().total));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.11 Invalid status -> 400",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/status/NOT_A_STATUS",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "status",
+                "NOT_A_STATUS"
+              ]
+            },
+            "description": "**Expect:** 400 listing the allowed statuses.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400\", function () { pm.response.to.have.status(400); pm.expect(pm.response.json().code).to.eql(\"BAD_REQUEST\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.12 SQL-injection style sort is rejected",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/search?sort=event_id;DROP TABLE message_tracking",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "sort",
+                  "value": "event_id;DROP TABLE message_tracking"
+                }
+              ]
+            },
+            "description": "**Purpose:** sorting is whitelisted. **Expect:** 400, never executed.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400\", function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.13 Unknown eventId -> 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/00000000-0000-0000-0000-000000000000",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "00000000-0000-0000-0000-000000000000"
+              ]
+            },
+            "description": "**Expect:** 404 NOT_FOUND.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404\", function () { pm.response.to.have.status(404); pm.expect(pm.response.json().code).to.eql(\"NOT_FOUND\"); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Consumer admin: status, lag, pause / resume (backpressure)",
+      "description": "Demonstrates the manual backpressure valve. While the consumer is paused, accepted payments still publish to Kafka but are not processed, lag grows and offsets stay safe; after resume the backlog drains with no loss.",
+      "item": [
+        {
+          "name": "3.1 Consumer status (VIEWER)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{consumerUrl}}/api/v1/consumer/status",
+              "host": [
+                "{{consumerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "consumer",
+                "status"
+              ]
+            },
+            "description": "**Expect:** a map of listener ids (payment-record-listener, payment-retry-listener) each with running=true.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"listeners running\", function () {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(Object.keys(j).length).to.be.at.least(2);",
+                  "  Object.values(j).forEach(function (l) { pm.expect(l.running).to.be.true; });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.2 Consumer lag",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{consumerUrl}}/api/v1/consumer/lag",
+              "host": [
+                "{{consumerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "consumer",
+                "lag"
+              ]
+            },
+            "description": "**Expect:** per-partition committedOffset / logEndOffset / lag for topics the group has committed on.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 + array\", function () { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.3 Pause as VIEWER -> 403",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{consumerUrl}}/api/v1/consumer/pause",
+              "host": [
+                "{{consumerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "consumer",
+                "pause"
+              ]
+            },
+            "description": "Authorization: only ADMIN may pause.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"403\", function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.4 Pause without token -> 401",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{consumerUrl}}/api/v1/consumer/pause",
+              "host": [
+                "{{consumerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "consumer",
+                "pause"
+              ]
+            },
+            "description": "Authentication required.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"401\", function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.5 Pause as ADMIN",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{consumerUrl}}/api/v1/consumer/pause",
+              "host": [
+                "{{consumerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "consumer",
+                "pause"
+              ]
+            },
+            "description": "**Expect:** 200; pauseRequested=true for the listeners.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"pause requested on listeners\", function () {",
+                  "  pm.expect(Object.values(pm.response.json()).some(function (l) { return l.pauseRequested === true; })).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.6 Submit payment while paused",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Id",
+                "value": "{{clientId}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "{{correlationId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments"
+              ]
+            },
+            "description": "The producer is independent of the consumer, so the payment is still accepted and published.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerAccountId\": \"{{payerAccount}}\",\n  \"payeeAccountId\": \"{{payeeAccount}}\",\n  \"amount\": 25.50,\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const run = pm.collectionVariables.get(\"runId\");",
+                  "pm.collectionVariables.set(\"idemKey\", \"pm-\" + run + \"-paused\");",
+                  "pm.collectionVariables.set(\"correlationId\", \"pm-corr-\" + run + \"-paused\");",
+                  "pm.collectionVariables.set(\"payerAccount\", \"ACC-\" + run + \"-PA\");",
+                  "pm.collectionVariables.set(\"payeeAccount\", \"ACC-\" + run + \"-PB\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202 Accepted\", function () { pm.response.to.have.status(202); });",
+                  "pm.collectionVariables.set(\"pausedPaymentId\", pm.response.json().paymentId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.7 Paused payment: outbox published, eventId",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/{{pausedPaymentId}}/events",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "{{pausedPaymentId}}",
+                "events"
+              ]
+            },
+            "description": "Waits ~3 s for the outbox relay, then saves the eventId. **Expect:** PUBLISHED even though the consumer is paused.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(function () {}, 3000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"PUBLISHED while consumer paused\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()[0].status).to.eql(\"PUBLISHED\");",
+                  "});",
+                  "pm.collectionVariables.set(\"pausedEventId\", pm.response.json()[0].eventId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.8 Paused payment is NOT processed",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/{{pausedEventId}}",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{pausedEventId}}"
+              ]
+            },
+            "description": "Waits 5 s, then checks tracking. **Expect:** 404 (no audit event yet) or a status other than SUCCESS. This is the backlog that lag will show.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(function () {}, 5000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"not processed while paused\", function () {",
+                  "  if (pm.response.code === 200) { pm.expect(pm.response.json().processingStatus).to.not.eql(\"SUCCESS\"); }",
+                  "  else { pm.response.to.have.status(404); }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.9 Resume as ADMIN",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{consumerUrl}}/api/v1/consumer/resume",
+              "host": [
+                "{{consumerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "consumer",
+                "resume"
+              ]
+            },
+            "description": "**Expect:** 200; pauseRequested=false.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"no listener is pause-requested\", function () {",
+                  "  pm.expect(Object.values(pm.response.json()).every(function (l) { return l.pauseRequested === false; })).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.10 Backlog drains: poll until SUCCESS",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/{{pausedEventId}}",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{pausedEventId}}"
+              ]
+            },
+            "description": "After resume the paused event must be processed exactly once. Re-sends itself up to 40 times.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = \"poll_paused\";",
+                  "let n = parseInt(pm.collectionVariables.get(key) || \"0\", 10);",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { json = null; }",
+                  "const ready = pm.response.code === 200 && json !== null && (json.processingStatus === \"SUCCESS\");",
+                  "if (!ready && n < 40) {",
+                  "  pm.collectionVariables.set(key, String(n + 1));",
+                  "  setTimeout(function () {}, 1000);",
+                  "  postman.setNextRequest(\"3.10 Backlog drains: poll until SUCCESS\");",
+                  "} else {",
+                  "  pm.collectionVariables.set(key, \"0\");",
+                  "  pm.test(\"paused event processed after resume (ready within 40 polls)\", function () { pm.expect(ready, \"not ready after \" + n + \" polls; see the testing guide troubleshooting section\").to.be.true; });",
+                  "  if (ready) {",
+                  "",
+                  "    pm.test(\"processed after resume\", function () { pm.expect(json.processingStatus).to.eql(\"SUCCESS\"); });",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Failure handling: permanent error -> DLT -> tracking -> controlled replay",
+      "description": "An API-only way to produce a permanent business failure: a payment larger than the consumer's demo starting balance (initial-balance = 1,000,000,000) fails with INSUFFICIENT_FUNDS. It is classified PERMANENT, skips the retry topics and is published to payment-events-dlt. Then we observe it, and replay it with the right and wrong roles. The replayed event fails again (balance unchanged), which demonstrates replay counting; section 4b shows a replay that succeeds.",
+      "item": [
+        {
+          "name": "4.1 Submit payment above available balance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Id",
+                "value": "{{clientId}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "{{correlationId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments"
+              ]
+            },
+            "description": "**Expect:** 202. The producer does not know balances; the failure happens at the consumer.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerAccountId\": \"{{payerAccount}}\",\n  \"payeeAccountId\": \"{{payeeAccount}}\",\n  \"amount\": 5000000000.00,\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const run = pm.collectionVariables.get(\"runId\");",
+                  "pm.collectionVariables.set(\"idemKey\", \"pm-\" + run + \"-dlt\");",
+                  "pm.collectionVariables.set(\"correlationId\", \"pm-corr-\" + run + \"-dlt\");",
+                  "pm.collectionVariables.set(\"payerAccount\", \"ACC-\" + run + \"-POOR\");",
+                  "pm.collectionVariables.set(\"payeeAccount\", \"ACC-\" + run + \"-RICH\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202 Accepted\", function () { pm.response.to.have.status(202); });",
+                  "pm.collectionVariables.set(\"dltPaymentId\", pm.response.json().paymentId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.2 Get the eventId",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/{{dltPaymentId}}/events",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "{{dltPaymentId}}",
+                "events"
+              ]
+            },
+            "description": "Waits 3 s for the relay.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(function () {}, 3000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 and one event\", function () { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.have.lengthOf(1); });",
+                  "pm.collectionVariables.set(\"dltEventId\", pm.response.json()[0].eventId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.3 Tracking: poll until status DLT",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/{{dltEventId}}",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{dltEventId}}"
+              ]
+            },
+            "description": "**Expect:** processingStatus DLT, exceptionType ending in PermanentProcessingException, retryCount 0 (permanent errors skip the retry tiers).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = \"poll_dlt\";",
+                  "let n = parseInt(pm.collectionVariables.get(key) || \"0\", 10);",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { json = null; }",
+                  "const ready = pm.response.code === 200 && json !== null && (json.processingStatus === \"DLT\");",
+                  "if (!ready && n < 40) {",
+                  "  pm.collectionVariables.set(key, String(n + 1));",
+                  "  setTimeout(function () {}, 1000);",
+                  "  postman.setNextRequest(\"4.3 Tracking: poll until status DLT\");",
+                  "} else {",
+                  "  pm.collectionVariables.set(key, \"0\");",
+                  "  pm.test(\"event reached DLT (ready within 40 polls)\", function () { pm.expect(ready, \"not ready after \" + n + \" polls; see the testing guide troubleshooting section\").to.be.true; });",
+                  "  if (ready) {",
+                  "",
+                  "    pm.test(\"permanent failure details are traceable\", function () {",
+                  "      pm.expect(json.exceptionType).to.include(\"PermanentProcessingException\");",
+                  "      pm.expect(json.errorMessage).to.include(\"Insufficient funds\");",
+                  "      pm.expect(json.retryCount).to.eql(0);",
+                  "    });",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.4 Tracking history shows the DLT entry",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/{{dltEventId}}/history",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{dltEventId}}",
+                "history"
+              ]
+            },
+            "description": "**Expect:** a DLT entry (detail = failure type PERMANENT) and a PROCESSING entry with status DLT; the full exception text is preserved.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"DLT history entry with PERMANENT failure type\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const dlt = pm.response.json().filter(function (h) { return h.kind === \"DLT\"; });",
+                  "  pm.expect(dlt.length).to.be.at.least(1);",
+                  "  pm.expect(dlt[0].detail).to.eql(\"PERMANENT\");",
+                  "  pm.expect(dlt[0].topic).to.eql(\"payment-events-dlt\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.5 Tracking: event is in the DLT list",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/dlt?page=0&size=100&sort=lastUpdated,desc",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "dlt"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "100"
+                },
+                {
+                  "key": "sort",
+                  "value": "lastUpdated,desc"
+                }
+              ]
+            },
+            "description": "**Expect:** the event is listed.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"DLT list contains the event\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().content.map(function (m) { return m.eventId; })).to.include(pm.collectionVariables.get(\"dltEventId\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.6 Recovery: poll DLT registry for the event",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/dlt?status=DLT&page=0&size=200",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "dlt"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "DLT"
+                },
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "200"
+                }
+              ]
+            },
+            "description": "The retry-recovery service registers every DLT record in its own database. Saves dltRecordId. **Expect:** a record with failureType PERMANENT and replayCount 0.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = \"poll_reg\";",
+                  "let n = parseInt(pm.collectionVariables.get(key) || \"0\", 10);",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { json = null; }",
+                  "const ready = pm.response.code === 200 && json !== null && (json.content.some(function (r) { return r.eventId === pm.collectionVariables.get(\"dltEventId\"); }));",
+                  "if (!ready && n < 30) {",
+                  "  pm.collectionVariables.set(key, String(n + 1));",
+                  "  setTimeout(function () {}, 1000);",
+                  "  postman.setNextRequest(\"4.6 Recovery: poll DLT registry for the event\");",
+                  "} else {",
+                  "  pm.collectionVariables.set(key, \"0\");",
+                  "  pm.test(\"DLT record registered (ready within 30 polls)\", function () { pm.expect(ready, \"not ready after \" + n + \" polls; see the testing guide troubleshooting section\").to.be.true; });",
+                  "  if (ready) {",
+                  "",
+                  "    const rec = json.content.filter(function (r) { return r.eventId === pm.collectionVariables.get(\"dltEventId\"); })[0];",
+                  "    pm.test(\"registered with failure details\", function () {",
+                  "      pm.expect(rec.failureType).to.eql(\"PERMANENT\");",
+                  "      pm.expect(rec.replayCount).to.eql(0);",
+                  "      pm.expect(rec.originalTopic).to.eql(\"payment-events\");",
+                  "      pm.expect(rec.status).to.eql(\"DLT\");",
+                  "    });",
+                  "    pm.collectionVariables.set(\"dltRecordId\", rec.dltRecordId);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.7 Recovery: get DLT record",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/dlt/{{dltRecordId}}",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "dlt",
+                "{{dltRecordId}}"
+              ]
+            },
+            "description": "**Expect:** 200 with exceptionType and errorMessage.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 with exception details\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.exceptionType).to.include(\"PermanentProcessingException\");",
+                  "  pm.expect(j.errorMessage).to.include(\"Insufficient funds\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.8 Replay as VIEWER -> 403",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/messages/{{dltEventId}}/replay",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{dltEventId}}",
+                "replay"
+              ]
+            },
+            "description": "A replay must be authorized: VIEWER is read-only.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"should be refused\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"403\", function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.9 Replay without token -> 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/messages/{{dltEventId}}/replay",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{dltEventId}}",
+                "replay"
+              ]
+            },
+            "description": "Authentication required.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"should be refused\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"401\", function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.10 Replay unknown event -> 404",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/messages/00000000-0000-0000-0000-000000000000/replay",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "00000000-0000-0000-0000-000000000000",
+                "replay"
+              ]
+            },
+            "description": "**Expect:** 404 NOT_FOUND (audited as REJECTED in admin_audit_log).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{operatorToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"unknown event\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404\", function () { pm.response.to.have.status(404); pm.expect(pm.response.json().code).to.eql(\"NOT_FOUND\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.11 Replay as OPERATOR (attempt 1)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/messages/{{dltEventId}}/replay",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{dltEventId}}",
+                "replay"
+              ]
+            },
+            "description": "The original eventId is preserved; the record is republished to payment-events with `x-replay-count=1`. **Expect:** 202, replayAttempt 1, status PUBLISHED.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{operatorToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"postman test replay\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202 Accepted\", function () { pm.response.to.have.status(202); });",
+                  "const j = pm.response.json();",
+                  "pm.test(\"replay published with the original event id\", function () {",
+                  "  pm.expect(j.status).to.eql(\"PUBLISHED\");",
+                  "  pm.expect(j.replayAttempt).to.eql(1);",
+                  "  pm.expect(j.eventId).to.eql(pm.collectionVariables.get(\"dltEventId\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.12 The old DLT record is now REPLAYED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/dlt?status=REPLAYED&page=0&size=200",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "dlt"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "REPLAYED"
+                },
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "200"
+                }
+              ]
+            },
+            "description": "**Expect:** the original record is listed as REPLAYED.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(function () {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"original record marked REPLAYED\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().content.map(function (r) { return r.dltRecordId; })).to.include(pm.collectionVariables.get(\"dltRecordId\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.13 Replayed event fails again: new DLT record with replayCount 1",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/dlt?status=DLT&page=0&size=200",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "dlt"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "DLT"
+                },
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "200"
+                }
+              ]
+            },
+            "description": "The balance did not change, so the replay hits the same permanent error. **Expect:** a NEW record for the same eventId with replayCount 1.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = \"poll_again\";",
+                  "let n = parseInt(pm.collectionVariables.get(key) || \"0\", 10);",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { json = null; }",
+                  "const ready = pm.response.code === 200 && json !== null && (json.content.some(function (r) { return r.eventId === pm.collectionVariables.get(\"dltEventId\") && r.replayCount === 1; }));",
+                  "if (!ready && n < 30) {",
+                  "  pm.collectionVariables.set(key, String(n + 1));",
+                  "  setTimeout(function () {}, 1000);",
+                  "  postman.setNextRequest(\"4.13 Replayed event fails again: new DLT record with replayCount 1\");",
+                  "} else {",
+                  "  pm.collectionVariables.set(key, \"0\");",
+                  "  pm.test(\"second DLT record with replayCount 1 (ready within 30 polls)\", function () { pm.expect(ready, \"not ready after \" + n + \" polls; see the testing guide troubleshooting section\").to.be.true; });",
+                  "  if (ready) {",
+                  "",
+                  "    pm.test(\"replayCount incremented\", function () { pm.expect(ready).to.be.true; });",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.14 Tracking history now contains the replay",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/{{dltEventId}}/history",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{dltEventId}}",
+                "history"
+              ]
+            },
+            "description": "**Expect:** a REPLAY entry (requested by the OPERATOR token subject) and two DLT entries. Replay history is separate from error history.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(function () {}, 3000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "pm.test(\"replay recorded\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const rp = j.filter(function (h) { return h.kind === \"REPLAY\"; });",
+                  "  pm.expect(rp.length).to.be.at.least(1);",
+                  "  pm.expect(rp[0].detail).to.include(\"by dev-operator\");",
+                  "});",
+                  "pm.test(\"two DLT entries (original + failed replay)\", function () {",
+                  "  pm.expect(j.filter(function (h) { return h.kind === \"DLT\"; }).length).to.be.at.least(2);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.15 Bulk replay as OPERATOR -> 403",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/messages/dlt/replay/bulk",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "dlt",
+                "replay",
+                "bulk"
+              ]
+            },
+            "description": "Bulk replay is ADMIN-only.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{operatorToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"limit\":1,\"reason\":\"operator must be refused\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"403\", function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.16 Bulk replay as ADMIN (limit 1)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/messages/dlt/replay/bulk",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "dlt",
+                "replay",
+                "bulk"
+              ]
+            },
+            "description": "**Warning:** replays up to `limit` replayable DLT records in the WHOLE environment, not only this test's. Keep the limit small.\n\n**Expect:** 202 with requested/replayed/failed counts.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"limit\":1,\"reason\":\"postman bulk replay\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202 Accepted\", function () { pm.response.to.have.status(202); });",
+                  "pm.test(\"bulk result shape\", function () {",
+                  "  pm.expect(pm.response.json()).to.include.keys(\"requested\", \"replayed\", \"failed\", \"failures\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4.17 Bulk replay limit above 1000 -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/messages/dlt/replay/bulk",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "dlt",
+                "replay",
+                "bulk"
+              ]
+            },
+            "description": "**Expect:** 400 VALIDATION_FAILED.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"limit\":5000}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 validation\", function () { pm.response.to.have.status(400); pm.expect(pm.response.json().code).to.eql(\"VALIDATION_FAILED\"); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4b. Successful replay after fixing the cause (needs ONE manual SQL step)",
+      "description": "Shows the happy end of a replay: after the cause is fixed the replay is processed, the inbox row becomes REPLAYED and the money moves exactly once. The manual step funds the payer account in consumer_db; see TESTING-GUIDE.md step 4b.",
+      "item": [
+        {
+          "name": "4b.1 Submit large payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Id",
+                "value": "{{clientId}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "{{correlationId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments"
+              ]
+            },
+            "description": "Fails with INSUFFICIENT_FUNDS like section 4.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerAccountId\": \"{{payerAccount}}\",\n  \"payeeAccountId\": \"{{payeeAccount}}\",\n  \"amount\": 5000000000.00,\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const run = pm.collectionVariables.get(\"runId\");",
+                  "pm.collectionVariables.set(\"idemKey\", \"pm-\" + run + \"-funded\");",
+                  "pm.collectionVariables.set(\"correlationId\", \"pm-corr-\" + run + \"-funded\");",
+                  "pm.collectionVariables.set(\"payerAccount\", \"ACC-\" + run + \"-FUND\");",
+                  "pm.collectionVariables.set(\"payeeAccount\", \"ACC-\" + run + \"-FUNDTO\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202\", function () { pm.response.to.have.status(202); });",
+                  "pm.collectionVariables.set(\"fundPaymentId\", pm.response.json().paymentId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4b.2 Get eventId",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/{{fundPaymentId}}/events",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "{{fundPaymentId}}",
+                "events"
+              ]
+            },
+            "description": "Waits 3 s.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(function () {}, 3000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", function () { pm.response.to.have.status(200); });",
+                  "pm.collectionVariables.set(\"fundEventId\", pm.response.json()[0].eventId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4b.3 Poll until DLT",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/{{fundEventId}}",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{fundEventId}}"
+              ]
+            },
+            "description": "Wait for DLT before funding.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = \"poll_fund\";",
+                  "let n = parseInt(pm.collectionVariables.get(key) || \"0\", 10);",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { json = null; }",
+                  "const ready = pm.response.code === 200 && json !== null && (json.processingStatus === \"DLT\");",
+                  "if (!ready && n < 40) {",
+                  "  pm.collectionVariables.set(key, String(n + 1));",
+                  "  setTimeout(function () {}, 1000);",
+                  "  postman.setNextRequest(\"4b.3 Poll until DLT\");",
+                  "} else {",
+                  "  pm.collectionVariables.set(key, \"0\");",
+                  "  pm.test(\"event reached DLT (ready within 40 polls)\", function () { pm.expect(ready, \"not ready after \" + n + \" polls; see the testing guide troubleshooting section\").to.be.true; });",
+                  "  if (ready) {",
+                  "",
+                  "    pm.test(\"in DLT\", function () { pm.expect(json.processingStatus).to.eql(\"DLT\"); });",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4b.4 MANUAL: fund the payer account (then continue)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{consumerUrl}}/actuator/health",
+              "host": [
+                "{{consumerUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health"
+              ]
+            },
+            "description": "**Stop here and run this SQL**, then continue the run:\n\n```sql\n-- psql -h localhost -U postgres -d consumer_db   (password = POSTGRES_PASSWORD)\nINSERT INTO account(account_id, currency, balance)\nVALUES ('ACC-<runId>-FUND', 'USD', 10000000000)\nON CONFLICT (account_id) DO UPDATE SET balance = EXCLUDED.balance;\n```\nReplace `<runId>` with the `runId` collection variable (the payer is `{{runId}}`-based: ACC-{{runId}}-FUND). This request itself only checks the consumer is healthy.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"consumer up; have you run the SQL?\", function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4b.5 Replay as ADMIN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/messages/{{fundEventId}}/replay",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{fundEventId}}",
+                "replay"
+              ]
+            },
+            "description": "Needs the DLT record registered (wait ~2 s after 4b.3). **Expect:** 202 PUBLISHED.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"cause fixed, account funded\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(function () {}, 2000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202 PUBLISHED\", function () { pm.response.to.have.status(202); pm.expect(pm.response.json().status).to.eql(\"PUBLISHED\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4b.6 Poll until REPLAYED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/{{fundEventId}}",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{fundEventId}}"
+              ]
+            },
+            "description": "**Expect:** processingStatus REPLAYED (processed successfully via replay). Verify in SQL that the ledger has exactly 2 rows for this event.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = \"poll_replayed\";",
+                  "let n = parseInt(pm.collectionVariables.get(key) || \"0\", 10);",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { json = null; }",
+                  "const ready = pm.response.code === 200 && json !== null && (json.processingStatus === \"REPLAYED\");",
+                  "if (!ready && n < 40) {",
+                  "  pm.collectionVariables.set(key, String(n + 1));",
+                  "  setTimeout(function () {}, 1000);",
+                  "  postman.setNextRequest(\"4b.6 Poll until REPLAYED\");",
+                  "} else {",
+                  "  pm.collectionVariables.set(key, \"0\");",
+                  "  pm.test(\"event reached REPLAYED (ready within 40 polls)\", function () { pm.expect(ready, \"not ready after \" + n + \" polls; see the testing guide troubleshooting section\").to.be.true; });",
+                  "  if (ready) {",
+                  "",
+                  "    pm.test(\"replay processed successfully\", function () { pm.expect(json.processingStatus).to.eql(\"REPLAYED\"); });",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4c. Replay limit (max 5 replays per event)",
+      "description": "Replays a permanently failing event repeatedly until the service refuses with 409. Uses the Collection Runner loop (setNextRequest); run the folder in the Runner.",
+      "item": [
+        {
+          "name": "4c.1 Submit failing payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Id",
+                "value": "{{clientId}}"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "X-Correlation-Id",
+                "value": "{{correlationId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments"
+              ]
+            },
+            "description": "Creates another permanently failing payment.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerAccountId\": \"{{payerAccount}}\",\n  \"payeeAccountId\": \"{{payeeAccount}}\",\n  \"amount\": 5000000000.00,\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const run = pm.collectionVariables.get(\"runId\");",
+                  "pm.collectionVariables.set(\"idemKey\", \"pm-\" + run + \"-limit\");",
+                  "pm.collectionVariables.set(\"correlationId\", \"pm-corr-\" + run + \"-limit\");",
+                  "pm.collectionVariables.set(\"payerAccount\", \"ACC-\" + run + \"-LIM\");",
+                  "pm.collectionVariables.set(\"payeeAccount\", \"ACC-\" + run + \"-LIMTO\");",
+                  "pm.collectionVariables.set(\"limitReplays\", \"0\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202\", function () { pm.response.to.have.status(202); }); pm.collectionVariables.set(\"limitPaymentId\", pm.response.json().paymentId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4c.2 Get eventId",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/{{limitPaymentId}}/events",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "{{limitPaymentId}}",
+                "events"
+              ]
+            },
+            "description": "Waits 3 s.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(function () {}, 3000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", function () { pm.response.to.have.status(200); }); pm.collectionVariables.set(\"limitEventId\", pm.response.json()[0].eventId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4c.3 Replay in a loop until 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{recoveryUrl}}/api/v1/messages/{{limitEventId}}/replay",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "{{limitEventId}}",
+                "replay"
+              ]
+            },
+            "description": "Waits 5 s before each call so the previous replay can fail again and re-register in the DLT. Loops up to 8 times. **Expect:** after 5 successful replays the service answers 409 REPLAY_REJECTED (replay limit); a 404 in the first iterations means the DLT record has not been registered yet and the loop simply waits.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"limit test\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(function () {}, 5000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let n = parseInt(pm.collectionVariables.get(\"limitReplays\") || \"0\", 10);",
+                  "const code = pm.response.code;",
+                  "if (code === 409) {",
+                  "  pm.test(\"replay limit enforced with 409 REPLAY_REJECTED\", function () {",
+                  "    pm.expect(pm.response.json().code).to.eql(\"REPLAY_REJECTED\");",
+                  "    pm.expect(pm.response.json().message).to.include(\"replay limit\");",
+                  "    pm.expect(n).to.be.at.least(5);",
+                  "  });",
+                  "  pm.collectionVariables.set(\"limitReplays\", \"0\");",
+                  "} else if (n < 8) {",
+                  "  if (code === 202) { n = n + 1; }",
+                  "  pm.collectionVariables.set(\"limitReplays\", String(n));",
+                  "  postman.setNextRequest(\"4c.3 Replay in a loop until 409\");",
+                  "} else {",
+                  "  pm.test(\"limit reached within 8 attempts\", function () { pm.expect.fail(\"no 409 after 8 attempts; check recovery logs\"); });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Notification: alert rules",
+      "description": "Alert thresholds are configurable at runtime (ADMIN). Evaluation, deduplication and recovery notices run inside the service (see AlertStateMachine unit tests).",
+      "item": [
+        {
+          "name": "5.1 List rules",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/alerts/rules",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts",
+                "rules"
+              ]
+            },
+            "description": "**Expect:** the 10 seeded rules including CONSUMER_LAG_HIGH.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"10 default rules\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const ids = pm.response.json().map(function (r) { return r.ruleId; });",
+                  "  pm.expect(ids).to.include.members([\"CONSUMER_LAG_HIGH\", \"DLT_COUNT_HIGH\", \"KAFKA_BROKER_DOWN\", \"UNDER_REPLICATED_PARTITIONS\"]);",
+                  "  pm.expect(ids.length).to.be.at.least(10);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5.2 Update rule as VIEWER -> 403",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/alerts/rules/CONSUMER_LAG_HIGH",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts",
+                "rules",
+                "CONSUMER_LAG_HIGH"
+              ]
+            },
+            "description": "Only ADMIN may change thresholds.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"threshold\": 1}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"403\", function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5.3 Update threshold as ADMIN",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/alerts/rules/CONSUMER_LAG_HIGH",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts",
+                "rules",
+                "CONSUMER_LAG_HIGH"
+              ]
+            },
+            "description": "**Expect:** 200 and the new threshold.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"threshold\": 20000}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 and updated\", function () { pm.response.to.have.status(200); pm.expect(Number(pm.response.json().threshold)).to.eql(20000); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5.4 Negative threshold -> 400",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/alerts/rules/CONSUMER_LAG_HIGH",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts",
+                "rules",
+                "CONSUMER_LAG_HIGH"
+              ]
+            },
+            "description": "**Expect:** 400 VALIDATION_FAILED.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"threshold\": -5}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400\", function () { pm.response.to.have.status(400); pm.expect(pm.response.json().code).to.eql(\"VALIDATION_FAILED\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5.5 Unknown rule -> 404",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/alerts/rules/NO_SUCH_RULE",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts",
+                "rules",
+                "NO_SUCH_RULE"
+              ]
+            },
+            "description": "**Expect:** 404.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"threshold\": 1}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404\", function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5.6 Restore threshold",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/alerts/rules/CONSUMER_LAG_HIGH",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts",
+                "rules",
+                "CONSUMER_LAG_HIGH"
+              ]
+            },
+            "description": "Puts the default (10000) back.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"threshold\": 10000}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"restored\", function () { pm.response.to.have.status(200); pm.expect(Number(pm.response.json().threshold)).to.eql(10000); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5.7 Active alerts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/alerts/active",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts",
+                "active"
+              ]
+            },
+            "description": "**Expect:** an array (empty when nothing is firing).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 + array\", function () { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5.8 Alert history",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{notificationUrl}}/api/v1/alerts/history?limit=20",
+              "host": [
+                "{{notificationUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "alerts",
+                "history"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "**Expect:** FIRED / REPEATED / RECOVERED transitions, newest first.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 + array\", function () { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Metrics endpoints",
+      "description": "Confirms the custom Micrometer metrics that drive the Grafana dashboard and alert rules.",
+      "item": [
+        {
+          "name": "6.1 Producer metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{producerUrl}}/actuator/prometheus",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "prometheus"
+              ]
+            },
+            "description": "Prometheus scrape endpoint (unauthenticated, restrict at the network level).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 and expected custom metrics are exported\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.text();",
+                  "  pm.expect(body, \"missing metric kafkashield_outbox_published_total\").to.include(\"kafkashield_outbox_published_total\");",
+                  "  pm.expect(body, \"missing metric kafkashield_outbox_pending\").to.include(\"kafkashield_outbox_pending\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6.2 Consumer metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{consumerUrl}}/actuator/prometheus",
+              "host": [
+                "{{consumerUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "prometheus"
+              ]
+            },
+            "description": "Prometheus scrape endpoint (unauthenticated, restrict at the network level).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 and expected custom metrics are exported\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.text();",
+                  "  pm.expect(body, \"missing metric kafkashield_consumer_processed_total\").to.include(\"kafkashield_consumer_processed_total\");",
+                  "  pm.expect(body, \"missing metric kafkashield_consumer_dlt_total\").to.include(\"kafkashield_consumer_dlt_total\");",
+                  "  pm.expect(body, \"missing metric kafkashield_consumer_e2e_latency_seconds\").to.include(\"kafkashield_consumer_e2e_latency_seconds\");",
+                  "  pm.expect(body, \"missing metric kafkashield_db_up\").to.include(\"kafkashield_db_up\");",
+                  "  pm.expect(body, \"missing metric kafkashield_consumer_assigned_partitions\").to.include(\"kafkashield_consumer_assigned_partitions\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6.3 Recovery metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{recoveryUrl}}/actuator/prometheus",
+              "host": [
+                "{{recoveryUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "prometheus"
+              ]
+            },
+            "description": "Prometheus scrape endpoint (unauthenticated, restrict at the network level).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 and expected custom metrics are exported\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.text();",
+                  "  pm.expect(body, \"missing metric kafkashield_dlt_records_open\").to.include(\"kafkashield_dlt_records_open\");",
+                  "  pm.expect(body, \"missing metric kafkashield_replay_published_total\").to.include(\"kafkashield_replay_published_total\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6.4 Tracking metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/actuator/prometheus",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "prometheus"
+              ]
+            },
+            "description": "Prometheus scrape endpoint (unauthenticated, restrict at the network level).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 and expected custom metrics are exported\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.text();",
+                  "  pm.expect(body, \"missing metric kafkashield_tracking_events_applied_total\").to.include(\"kafkashield_tracking_events_applied_total\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "7. Bulk generator and consumer scaling (10,000 events)",
+      "description": "Bulk API generates synthetic payments in the background; the HTTP call returns immediately. Larger workloads (100k/500k/1M) are in the manual folder below.",
+      "item": [
+        {
+          "name": "7.1 Bulk validation: count 0 -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/bulk",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "bulk"
+              ]
+            },
+            "description": "**Expect:** 400 VALIDATION_FAILED.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"count\":0}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400\", function () { pm.response.to.have.status(400); pm.expect(pm.response.json().code).to.eql(\"VALIDATION_FAILED\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7.2 Bulk validation: count above maximum -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/bulk",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "bulk"
+              ]
+            },
+            "description": "Configured maximum is 1,000,000. **Expect:** 400.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"count\":1000001}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400\", function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7.3 Start bulk job (10,000)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/bulk",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "bulk"
+              ]
+            },
+            "description": "**Expect:** 202 immediately with a jobId; the HTTP request does not wait for 10,000 events.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"count\":10000,\"accountPoolSize\":500}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202 with jobId and RUNNING\", function () {",
+                  "  pm.response.to.have.status(202);",
+                  "  pm.expect(pm.response.json().status).to.eql(\"RUNNING\");",
+                  "  pm.expect(pm.response.json().jobId).to.match(/^[0-9a-f-]{36}$/);",
+                  "});",
+                  "pm.test(\"responded quickly (job runs in the background)\", function () { pm.expect(pm.response.responseTime).to.be.below(3000); });",
+                  "pm.collectionVariables.set(\"bulkJobId\", pm.response.json().jobId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7.4 Poll bulk job until COMPLETED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/bulk/{{bulkJobId}}",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "bulk",
+                "{{bulkJobId}}"
+              ]
+            },
+            "description": "**Expect:** COMPLETED with generatedCount == requestedCount.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = \"poll_bulk\";",
+                  "let n = parseInt(pm.collectionVariables.get(key) || \"0\", 10);",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { json = null; }",
+                  "const ready = pm.response.code === 200 && json !== null && (json.status === \"COMPLETED\" || json.status === \"FAILED\");",
+                  "if (!ready && n < 60) {",
+                  "  pm.collectionVariables.set(key, String(n + 1));",
+                  "  setTimeout(function () {}, 1000);",
+                  "  postman.setNextRequest(\"7.4 Poll bulk job until COMPLETED\");",
+                  "} else {",
+                  "  pm.collectionVariables.set(key, \"0\");",
+                  "  pm.test(\"bulk job finished (ready within 60 polls)\", function () { pm.expect(ready, \"not ready after \" + n + \" polls; see the testing guide troubleshooting section\").to.be.true; });",
+                  "  if (ready) {",
+                  "",
+                  "    pm.test(\"job completed\", function () { pm.expect(json.status).to.eql(\"COMPLETED\"); pm.expect(json.generatedCount).to.eql(json.requestedCount); });",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7.5 Producer outbox drains",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/producer/metrics",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "producer",
+                "metrics"
+              ]
+            },
+            "description": "Re-sends itself until pendingOutboxEvents is 0 (up to 90 s).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = \"poll_outbox\";",
+                  "let n = parseInt(pm.collectionVariables.get(key) || \"0\", 10);",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { json = null; }",
+                  "const ready = pm.response.code === 200 && json !== null && (json.pendingOutboxEvents === 0);",
+                  "if (!ready && n < 90) {",
+                  "  pm.collectionVariables.set(key, String(n + 1));",
+                  "  setTimeout(function () {}, 1000);",
+                  "  postman.setNextRequest(\"7.5 Producer outbox drains\");",
+                  "} else {",
+                  "  pm.collectionVariables.set(key, \"0\");",
+                  "  pm.test(\"outbox drained (ready within 90 polls)\", function () { pm.expect(ready, \"not ready after \" + n + \" polls; see the testing guide troubleshooting section\").to.be.true; });",
+                  "  if (ready) {",
+                  "",
+                  "    pm.test(\"outbox fully published\", function () { pm.expect(json.pendingOutboxEvents).to.eql(0); });",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7.6 Consumer lag drains to 0",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{consumerUrl}}/api/v1/consumer/lag",
+              "host": [
+                "{{consumerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "consumer",
+                "lag"
+              ]
+            },
+            "description": "Re-sends itself until total lag on payment-events is 0 (up to 3 minutes). **Record the time yourself:** that is your observed drain time, not a benchmark.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = \"poll_lag\";",
+                  "let n = parseInt(pm.collectionVariables.get(key) || \"0\", 10);",
+                  "let json = null;",
+                  "try { json = pm.response.json(); } catch (e) { json = null; }",
+                  "const ready = pm.response.code === 200 && json !== null && (json.filter(function (p) { return p.topic === \"payment-events\"; }).reduce(function (s, p) { return s + p.lag; }, 0) === 0);",
+                  "if (!ready && n < 180) {",
+                  "  pm.collectionVariables.set(key, String(n + 1));",
+                  "  setTimeout(function () {}, 1000);",
+                  "  postman.setNextRequest(\"7.6 Consumer lag drains to 0\");",
+                  "} else {",
+                  "  pm.collectionVariables.set(key, \"0\");",
+                  "  pm.test(\"lag drained (ready within 180 polls)\", function () { pm.expect(ready, \"not ready after \" + n + \" polls; see the testing guide troubleshooting section\").to.be.true; });",
+                  "  if (ready) {",
+                  "",
+                  "    pm.test(\"lag is zero\", function () { pm.expect(ready).to.be.true; });",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7.7 Statistics total increased by >= 10,000",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{trackingUrl}}/api/v1/messages/statistics",
+              "host": [
+                "{{trackingUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "messages",
+                "statistics"
+              ]
+            },
+            "description": "Tracking is asynchronous, so allow a few seconds; re-send if it is slightly low.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{viewerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(function () {}, 5000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"total grew by at least 10000 since step 2.10\", function () {",
+                  "  const before = parseInt(pm.collectionVariables.get(\"statsTotalBefore\") || \"0\", 10);",
+                  "  pm.expect(pm.response.json().total - before).to.be.at.least(10000);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. Manual load workloads (not part of the automated run)",
+      "description": "Run these one at a time, watch Grafana, and keep your own measurements. Right-click the folder and choose 'Run' only on purpose.",
+      "item": [
+        {
+          "name": "8.1 Bulk 100,000",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/bulk",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "bulk"
+              ]
+            },
+            "description": "Starts a 100,000 event job. Watch lag in Grafana / `GET /api/v1/consumer/lag`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"count\":100000,\"accountPoolSize\":1000}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202\", function () { pm.response.to.have.status(202); }); pm.collectionVariables.set(\"bulkJobId\", pm.response.json().jobId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "8.2 Bulk 500,000",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/bulk",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "bulk"
+              ]
+            },
+            "description": "Starts a 500,000 event job. Watch lag in Grafana / `GET /api/v1/consumer/lag`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"count\":500000,\"accountPoolSize\":1000}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202\", function () { pm.response.to.have.status(202); }); pm.collectionVariables.set(\"bulkJobId\", pm.response.json().jobId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "8.3 Bulk 1,000,000",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{producerUrl}}/api/v1/payments/bulk",
+              "host": [
+                "{{producerUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "payments",
+                "bulk"
+              ]
+            },
+            "description": "Starts a 1,000,000 event job. Watch lag in Grafana / `GET /api/v1/consumer/lag`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"count\":1000000,\"accountPoolSize\":1000}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"202\", function () { pm.response.to.have.status(202); }); pm.collectionVariables.set(\"bulkJobId\", pm.response.json().jobId);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

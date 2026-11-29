@@ -1,0 +1,43 @@
+# Prometheus alerting rules. Thresholds are starting points to tune after benchmarking (Phase 16 results).
+groups:
+  - name: kafkashield
+    rules:
+      - alert: ConsumerLagHigh
+        expr: sum(kafkashield_consumer_lag{topic="payment-events"}) > 10000
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Consumer lag above 10000 records for 5 minutes"}
+      - alert: DltNotEmpty
+        expr: sum(kafkashield_dlt_records_open) > 50
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "More than 50 open DLT records"}
+      - alert: OutboxBacklogGrowing
+        expr: sum(kafkashield_outbox_pending) > 5000
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Producer outbox backlog above 5000 events"}
+      - alert: OutboxPublishFailures
+        expr: sum(increase(kafkashield_outbox_publish_failures_total[2m])) > 0
+        labels: {severity: critical}
+        annotations: {summary: "Producer is failing to publish outbox events"}
+      - alert: ConsumerInstanceDown
+        expr: count(up{job="payment-consumer-service"} == 1) < 1
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "No consumer instance is up"}
+      - alert: DatabaseUnreachable
+        expr: min(kafkashield_db_up) < 1
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "A service cannot reach PostgreSQL"}
+      - alert: HighEndToEndLatency
+        expr: histogram_quantile(0.99, sum(rate(kafkashield_consumer_e2e_latency_seconds_bucket[5m])) by (le)) > 5
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "p99 end-to-end latency above 5s"}
+      - alert: RetryBacklogGrowing
+        expr: sum(kafkashield_consumer_lag{topic=~"payment-events-retry-.*"}) > 1000
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Retry topics backlog above 1000"}

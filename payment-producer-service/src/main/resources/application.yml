@@ -1,0 +1,61 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: payment-producer-service
+  datasource:
+    url: ${PRODUCER_DB_URL:jdbc:postgresql://localhost:5432/producer_db}
+    username: ${PRODUCER_DB_USER:producer_app}
+    password: ${PRODUCER_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${PRODUCER_DB_POOL_SIZE:10}
+  jpa:
+    hibernate:
+      ddl-auto: none          # Flyway owns the schema
+    open-in-view: false
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      acks: all
+      compression-type: ${PRODUCER_COMPRESSION:lz4}
+      batch-size: ${PRODUCER_BATCH_SIZE:65536}
+      properties:
+        enable.idempotence: true
+        linger.ms: ${PRODUCER_LINGER_MS:10}
+        delivery.timeout.ms: ${PRODUCER_DELIVERY_TIMEOUT_MS:30000}
+        request.timeout.ms: 10000
+        max.in.flight.requests.per.connection: 5   # <= 5 keeps ordering with idempotence enabled
+
+kafkashield:
+  producer:
+    topic: payment-events
+    partition-key: ACCOUNT            # ACCOUNT (payer accountId) or PAYMENT
+    outbox-batch-size: ${OUTBOX_BATCH_SIZE:200}
+    outbox-poll-interval-ms: ${OUTBOX_POLL_INTERVAL_MS:200}
+    outbox-send-timeout-ms: ${OUTBOX_SEND_TIMEOUT_MS:15000}
+    outbox-relay-enabled: true
+    bulk-chunk-size: 1000
+    bulk-max-count: 1000000
+    idempotency-ttl-hours: 24
+  topics:
+    auto-create: false                # true only for local dev and tests; infra script owns topics
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ecs

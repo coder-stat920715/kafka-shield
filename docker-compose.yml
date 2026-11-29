@@ -1,0 +1,303 @@
+# KafkaShield infrastructure (Phase 3).
+#   Cluster:  docker compose --profile cluster up -d     (3 brokers, RF=3, min ISR=2)
+#   Dev:      docker compose --profile dev up -d         (1 broker, RF=1, min ISR=1)
+# Brokers run KRaft combined mode (broker+controller). That is acceptable for local demos and failure
+# drills; production would use dedicated controllers (documented limitation).
+# Host access: kafka-1 localhost:29092, kafka-2 localhost:39092, kafka-3 localhost:49092, dev localhost:29092.
+
+x-kafka-common: &kafka-common
+  image: ${KAFKA_IMAGE:-apache/kafka:3.9.1}
+  restart: unless-stopped
+  environment: &kafka-env
+    CLUSTER_ID: ${KAFKA_CLUSTER_ID:-4L6g3nShT-eMCtK--X86sw}
+    KAFKA_PROCESS_ROLES: broker,controller
+    KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+    KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+    KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+    KAFKA_LISTENERS: INTERNAL://:19092,EXTERNAL://:9092,CONTROLLER://:9093
+    KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE: "false"
+    KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+    KAFKA_LOG_DIRS: /var/lib/kafka/data
+  healthcheck: &kafka-health
+    test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19092 > /dev/null 2>&1"]
+    interval: 15s
+    timeout: 10s
+    retries: 10
+    start_period: 30s
+
+x-schema-registry: &schema-registry
+  image: ${SCHEMA_REGISTRY_IMAGE:-confluentinc/cp-schema-registry:7.9.0}
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS http://localhost:8081/subjects > /dev/null"]
+    interval: 15s
+    timeout: 10s
+    retries: 10
+    start_period: 20s
+
+x-topic-init: &topic-init
+  image: ${KAFKA_IMAGE:-apache/kafka:3.9.1}
+  restart: "no"
+  entrypoint: ["/bin/sh", "/scripts/create-topics.sh"]
+  volumes:
+    - ./infrastructure/kafka/create-topics.sh:/scripts/create-topics.sh:ro
+
+services:
+  # ---------------- Cluster profile ----------------
+  kafka-1:
+    <<: *kafka-common
+    profiles: [cluster]
+    hostname: kafka-1
+    container_name: kafka-1
+    ports: ["29092:9092"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: "1"
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-1:19092,EXTERNAL://localhost:29092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
+      KAFKA_DEFAULT_REPLICATION_FACTOR: "3"
+      KAFKA_MIN_INSYNC_REPLICAS: "2"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
+    volumes: [kafka-1-data:/var/lib/kafka/data]
+
+  kafka-2:
+    <<: *kafka-common
+    profiles: [cluster]
+    hostname: kafka-2
+    container_name: kafka-2
+    ports: ["39092:9092"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: "2"
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:19092,EXTERNAL://localhost:39092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
+      KAFKA_DEFAULT_REPLICATION_FACTOR: "3"
+      KAFKA_MIN_INSYNC_REPLICAS: "2"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
+    volumes: [kafka-2-data:/var/lib/kafka/data]
+
+  kafka-3:
+    <<: *kafka-common
+    profiles: [cluster]
+    hostname: kafka-3
+    container_name: kafka-3
+    ports: ["49092:9092"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: "3"
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:19092,EXTERNAL://localhost:49092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
+      KAFKA_DEFAULT_REPLICATION_FACTOR: "3"
+      KAFKA_MIN_INSYNC_REPLICAS: "2"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
+    volumes: [kafka-3-data:/var/lib/kafka/data]
+
+  kafka-init:
+    <<: *topic-init
+    profiles: [cluster]
+    container_name: kafka-init
+    depends_on:
+      kafka-1: {condition: service_healthy}
+      kafka-2: {condition: service_healthy}
+      kafka-3: {condition: service_healthy}
+    environment:
+      BOOTSTRAP_SERVERS: kafka-1:19092,kafka-2:19092,kafka-3:19092
+      REPLICATION_FACTOR: "3"
+      MIN_ISR: "2"
+
+  schema-registry:
+    <<: *schema-registry
+    profiles: [cluster]
+    hostname: schema-registry
+    container_name: schema-registry
+    ports: ["8081:8081"]
+    depends_on:
+      kafka-init: {condition: service_completed_successfully}
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: kafka-1:19092,kafka-2:19092,kafka-3:19092
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: "3"
+      SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL: BACKWARD
+
+  kafka-ui:
+    image: ${KAFKA_UI_IMAGE:-ghcr.io/kafbat/kafka-ui:latest}
+    profiles: [cluster]
+    container_name: kafka-ui
+    restart: unless-stopped
+    ports: ["8085:8080"]
+    depends_on:
+      kafka-init: {condition: service_completed_successfully}
+    environment:
+      KAFKA_CLUSTERS_0_NAME: kafkashield
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka-1:19092,kafka-2:19092,kafka-3:19092
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
+
+  # ---------------- Dev profile (single broker) ----------------
+  kafka-dev:
+    <<: *kafka-common
+    profiles: [dev]
+    hostname: kafka-dev
+    container_name: kafka-dev
+    ports: ["29092:9092"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: "1"
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-dev:19092,EXTERNAL://localhost:29092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-dev:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_DEFAULT_REPLICATION_FACTOR: "1"
+      KAFKA_MIN_INSYNC_REPLICAS: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+    volumes: [kafka-dev-data:/var/lib/kafka/data]
+
+  kafka-init-dev:
+    <<: *topic-init
+    profiles: [dev]
+    container_name: kafka-init-dev
+    depends_on:
+      kafka-dev: {condition: service_healthy}
+    environment:
+      BOOTSTRAP_SERVERS: kafka-dev:19092
+      REPLICATION_FACTOR: "1"
+      MIN_ISR: "1"
+
+  schema-registry-dev:
+    <<: *schema-registry
+    profiles: [dev]
+    hostname: schema-registry
+    container_name: schema-registry-dev
+    ports: ["8081:8081"]
+    depends_on:
+      kafka-init-dev: {condition: service_completed_successfully}
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: kafka-dev:19092
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: "1"
+      SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL: BACKWARD
+
+  kafka-ui-dev:
+    image: ${KAFKA_UI_IMAGE:-ghcr.io/kafbat/kafka-ui:latest}
+    profiles: [dev]
+    container_name: kafka-ui-dev
+    restart: unless-stopped
+    ports: ["8085:8080"]
+    depends_on:
+      kafka-init-dev: {condition: service_completed_successfully}
+    environment:
+      KAFKA_CLUSTERS_0_NAME: kafkashield-dev
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka-dev:19092
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry-dev:8081
+
+  # ---------------- Shared (both profiles) ----------------
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:17}
+    profiles: [cluster, dev]
+    container_name: postgres
+    restart: unless-stopped
+    ports: ["5432:5432"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      PRODUCER_DB_PASSWORD: ${PRODUCER_DB_PASSWORD:?set PRODUCER_DB_PASSWORD in .env}
+      CONSUMER_DB_PASSWORD: ${CONSUMER_DB_PASSWORD:?set CONSUMER_DB_PASSWORD in .env}
+      RECOVERY_DB_PASSWORD: ${RECOVERY_DB_PASSWORD:?set RECOVERY_DB_PASSWORD in .env}
+      TRACKING_DB_PASSWORD: ${TRACKING_DB_PASSWORD:?set TRACKING_DB_PASSWORD in .env}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?set NOTIFICATION_DB_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  minio:
+    image: ${MINIO_IMAGE:-quay.io/minio/minio:latest}
+    profiles: [cluster, dev]
+    container_name: minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    ports: ["9000:9000", "9001:9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+    volumes: [minio-data:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  # ---------------- Observability profile ----------------
+  # docker compose --profile observability up -d   (can be combined with --profile cluster or dev)
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:latest}
+    profiles: [observability]
+    container_name: prometheus
+    restart: unless-stopped
+    ports: ["9090:9090"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alert-rules:/etc/prometheus/alert-rules:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana:latest}
+    profiles: [observability]
+    container_name: grafana
+    restart: unless-stopped
+    ports: ["3000:3000"]
+    depends_on:
+      prometheus: {condition: service_healthy}
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?set GRAFANA_ADMIN_USER in .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  jaeger:
+    image: ${JAEGER_IMAGE:-jaegertracing/all-in-one:latest}
+    profiles: [observability]
+    container_name: jaeger
+    restart: unless-stopped
+    ports: ["16686:16686", "4318:4318"]
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:16686/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  grafana-data:
+  kafka-1-data:
+  kafka-2-data:
+  kafka-3-data:
+  kafka-dev-data:
+  postgres-data:
+  minio-data:

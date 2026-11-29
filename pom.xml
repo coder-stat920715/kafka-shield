@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.5.16</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>com.kafkashield</groupId>
+  <artifactId>kafka-shield-parent</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>KafkaShield Parent</name>
+  <description>Enterprise Kafka Event Reliability and Observability Platform</description>
+
+  <properties>
+    <java.version>21</java.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- ADR-010: Kafka client override. Spring Boot 3.5 manages its own kafka.version;
+         3.9.2 is the latest 3.9 patch announced by Apache. Confirm resolution with
+         scripts/verify-phase2.sh (dependency:tree) before relying on it. -->
+    <kafka.version>3.9.2</kafka.version>
+  </properties>
+
+  <modules>
+    <module>common</module>
+    <module>payment-producer-service</module>
+    <module>payment-consumer-service</module>
+    <module>retry-recovery-service</module>
+    <module>message-tracking-service</module>
+    <module>notification-service</module>
+  </modules>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.kafkashield</groupId>
+        <artifactId>common-events</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.kafkashield</groupId>
+        <artifactId>common-dto</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.kafkashield</groupId>
+        <artifactId>common-exceptions</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.kafkashield</groupId>
+        <artifactId>common-observability</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+</project>

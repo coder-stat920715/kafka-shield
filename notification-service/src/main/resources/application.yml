@@ -1,0 +1,52 @@
+server:
+  port: 8085
+  shutdown: graceful
+
+spring:
+  application:
+    name: notification-service
+  datasource:
+    url: ${NOTIFICATION_DB_URL:jdbc:postgresql://localhost:5432/notification_db}
+    username: ${NOTIFICATION_DB_USER:notification_app}
+    password: ${NOTIFICATION_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+      connection-timeout: 5000
+  flyway:
+    enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          public-key-location: file:${JWT_PUBLIC_KEY_PATH}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+
+kafkashield:
+  notification:
+    prometheus-url: ${PROMETHEUS_URL:http://localhost:9090}
+    evaluation-interval-ms: 15000
+    repeat-interval-minutes: 60        # reminder while an incident stays open; 0 disables reminders
+    webhook-url: ${ALERT_WEBHOOK_URL:}  # empty disables the webhook channel (log channel is always on)
+    kafka-topics: payment-events,payment-events-retry-1s,payment-events-retry-5s,payment-events-retry-30s,payment-events-dlt,payment-audit-events,payment-notification-events
+    # Keys use bracket notation so Spring keeps the underscores.
+    metric-queries:
+      "[consumer_lag_records]": 'sum(kafkashield_consumer_lag{topic="payment-events"}) or vector(0)'
+      "[failed_messages_per_minute]": '(sum(increase(kafkashield_consumer_dlt_total[1m])) or vector(0)) + (sum(increase(kafkashield_consumer_retry_total[1m])) or vector(0))'
+      "[dlt_message_count]": 'sum(kafkashield_dlt_records_open)'
+      "[producer_publish_failures_per_minute]": 'sum(increase(kafkashield_outbox_publish_failures_total[1m])) or vector(0)'
+      "[consumer_instances_up]": 'count(up{job="payment-consumer-service"} == 1) or vector(0)'
+      "[database_up]": 'min(kafkashield_db_up)'
+      "[processing_latency_p99_ms]": 'histogram_quantile(0.99, sum(rate(kafkashield_consumer_e2e_latency_seconds_bucket[5m])) by (le)) * 1000'
+      "[retry_backlog_records]": 'sum(kafkashield_consumer_lag{topic=~"payment-events-retry-.*"}) or vector(0)'
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+
+logging:
+  structured:
+    format:
+      console: ecs

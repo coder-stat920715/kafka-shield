@@ -1,0 +1,72 @@
+server:
+  port: 8083
+  shutdown: graceful
+
+spring:
+  application:
+    name: retry-recovery-service
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${RECOVERY_DB_URL:jdbc:postgresql://localhost:5432/recovery_db}
+    username: ${RECOVERY_DB_USER:recovery_app}
+    password: ${RECOVERY_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 5000
+  flyway:
+    enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          public-key-location: file:${JWT_PUBLIC_KEY_PATH}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
+    consumer:
+      group-id: ${RECOVERY_GROUP_ID:retry-recovery-group}
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      isolation-level: read_committed
+      max-poll-records: 50
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        delivery.timeout.ms: 30000
+
+kafkashield:
+  recovery:
+    dlt-topic: payment-events-dlt
+    replay-topic: payment-events
+    audit-topic: payment-audit-events
+    publish-timeout-ms: 10000
+    infra-backoff-ms: 5000
+    max-replays-per-event: 5
+    stale-replay-pending-minutes: 5
+    bulk-replay-max: 1000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING:1.0}
+  otlp:
+    tracing:
+      endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+
+logging:
+  structured:
+    format:
+      console: ecs
